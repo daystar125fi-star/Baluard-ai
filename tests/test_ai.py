@@ -17,8 +17,9 @@ from PIL import Image
 from baluard_ai.config import load
 from baluard_ai.events import ROUTING_KEY, InvalidEvent, parse_event, read_snapshot
 from baluard_ai.main import bind
-from baluard_ai.services import ServiceError, infer, message, model_ready
+from baluard_ai.services import ServiceError, infer, model_ready
 from baluard_ai.worker import Journal, process
+from baluard_ai.transport import OUTPUT_KEY, publish as send_event
 
 
 def body(**overrides):
@@ -44,10 +45,9 @@ class AI(unittest.TestCase):
         self.temp = TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
-        with patch.dict(os.environ, {"RABBITMQ_USER": "test", "RABBITMQ_PASSWORD": "fake",
-                                    "TELEGRAM_BOT_TOKEN": "fake", "TELEGRAM_CHAT_ID": "123"}):
+        with patch.dict(os.environ, {"RABBITMQ_USER": "test", "RABBITMQ_PASSWORD": "fake"}):
             self.cfg = load(Path(__file__).parent.parent / "ai.yaml")
-        self.cfg = replace(self.cfg, snapshot_root=self.root, snapshot_wait=0, journal=self.root/"journal.db", dry_run=False)
+        self.cfg = replace(self.cfg, snapshot_root=self.root, snapshot_wait=0, journal=self.root/"journal.db", publish_enabled=True)
         self.journal = Journal(self.cfg.journal)
         self.event = parse_event(body(), ROUTING_KEY)
 
@@ -109,70 +109,63 @@ class AI(unittest.TestCase):
         ch.queue_bind.assert_called_once_with(exchange="baluard.events", queue=self.cfg.queue, routing_key=ROUTING_KEY)
         ch.basic_publish.assert_not_called()
 
-    @patch("baluard_ai.worker.send_telegram", return_value=42)
+    @patch("baluard_ai.worker.publish")
     @patch("baluard_ai.worker.infer", return_value=RESULT)
-    def test_end_to_end_and_dedup(self, model, send):
+    def test_end_to_end_and_dedup(self, model, publish):
         self.store_image()
-        self.assertEqual(process(self.cfg, self.journal, self.event), "sent")
-        # A new broker envelope with the same originating detection will not repeat.
+        self.assertEqual(process(self.cfg, self.journal, self.event), "published")
         self.assertEqual(process(self.cfg, self.journal, replace(self.event, delivery_id="second")), "duplicate")
-        self.assertEqual(self.journal.get(self.event.event_id), ("sent", RESULT))
+        state, result, envelope = self.journal.get(self.event.event_id)
+        self.assertEqual((state, result), ("published", RESULT))
+        self.assertEqual(envelope["routing_key"], OUTPUT_KEY)
+        self.assertEqual(envelope["payload"]["parent_event_id"], self.event.event_id)
+        self.assertEqual(envelope["payload"]["parent_delivery_id"], self.event.delivery_id)
+        self.assertEqual(envelope["payload"]["source"], "baluard-ai")
+        self.assertEqual(envelope["payload"]["priority"], "high")
+        self.assertNotEqual(envelope["event_id"], self.event.event_id)
         model.assert_called_once()
-        send.assert_called_once()
-        self.assertIn("BALUARD IA", send.call_args.args[1])
-        self.assertIn("CAM-TEST", send.call_args.args[1])
+        publish.assert_called_once_with(self.cfg, envelope)
 
-    @patch("baluard_ai.worker.send_telegram")
+    @patch("baluard_ai.worker.publish")
     @patch("baluard_ai.worker.infer")
-    def test_filter_stale_and_missing_no_inference(self, model, send):
+    def test_filter_stale_and_missing_no_inference(self, model, publish):
         self.assertEqual(process(self.cfg, self.journal, replace(self.event, active=False)), "filtered")
         self.assertEqual(process(replace(self.cfg, cameras=frozenset({"other"})), self.journal, self.event), "filtered")
         old = replace(self.event, event_id="old", observed_at=(datetime.now(timezone.utc)-timedelta(days=1)).isoformat())
         self.assertEqual(process(self.cfg, self.journal, old), "stale")
         self.assertEqual(process(self.cfg, self.journal, self.event), "missing_snapshot")
         model.assert_not_called()
-        send.assert_not_called()
+        publish.assert_not_called()
 
-    @patch("baluard_ai.worker.send_telegram")
+    @patch("baluard_ai.worker.publish")
     @patch("baluard_ai.worker.infer", return_value=RESULT)
-    def test_dry_run_stores_no_send(self, model, send):
+    def test_dry_run_stores_no_publish(self, model, publish):
         self.store_image()
-        self.assertEqual(process(replace(self.cfg, dry_run=True), self.journal, self.event), "dry_run")
-        self.assertEqual(self.journal.get(self.event.event_id), ("dry_run", RESULT))
-        send.assert_not_called()
+        self.assertEqual(process(replace(self.cfg, publish_enabled=False), self.journal, self.event), "dry_run")
+        self.assertEqual(self.journal.get(self.event.event_id)[:2], ("dry_run", RESULT))
+        publish.assert_not_called()
 
-    @patch("baluard_ai.worker.send_telegram", side_effect=ServiceError("transport_or_json"))
+    @patch("baluard_ai.worker.publish", side_effect=[RuntimeError("confirm lost"), None])
     @patch("baluard_ai.worker.infer", return_value=RESULT)
-    def test_uncertain_telegram_not_repeated(self, model, send):
+    def test_confirm_loss_reuses_event_id_and_inference(self, model, publish):
         self.store_image()
-        self.assertEqual(process(self.cfg, self.journal, self.event), "telegram_unknown")
-        self.assertEqual(process(self.cfg, self.journal, self.event), "duplicate")
-        send.assert_called_once()
-
-    @patch("baluard_ai.worker.send_telegram")
-    @patch("baluard_ai.worker.infer")
-    def test_recovery_after_interrupted_send(self, model, send):
-        self.journal.put(self.event.event_id, "sending", RESULT)
-        self.assertEqual(process(self.cfg, self.journal, self.event), "telegram_unknown")
-        send.assert_not_called()
-        model.assert_not_called()
-
-    @patch("baluard_ai.worker.send_telegram", return_value=43)
-    @patch("baluard_ai.worker.infer")
-    def test_recovery_after_inference(self, model, send):
-        self.journal.put(self.event.event_id, "inferred", RESULT)
-        self.assertEqual(process(self.cfg, self.journal, self.event), "sent")
-        model.assert_not_called()
-        send.assert_called_once()
+        with self.assertRaises(RuntimeError):
+            process(self.cfg, self.journal, self.event)
+        state, result, envelope = self.journal.get(self.event.event_id)
+        self.assertEqual(state, "pending_publish")
+        self.assertEqual(process(self.cfg, self.journal, self.event), "published")
+        self.assertEqual(publish.call_args_list[0], publish.call_args_list[1])
+        self.assertEqual(self.journal.get(self.event.event_id)[2], envelope)
+        model.assert_called_once()
 
     @patch("baluard_ai.worker.time.sleep")
-    @patch("baluard_ai.worker.send_telegram")
+    @patch("baluard_ai.worker.publish")
     @patch("baluard_ai.worker.infer", side_effect=ServiceError("invalid_model_output"))
-    def test_inference_failure_bounded_and_no_send(self, model, send, sleep):
+    def test_inference_failure_bounded_and_no_publish(self, model, publish, sleep):
         self.store_image()
         self.assertEqual(process(self.cfg, self.journal, self.event), "inference_failed")
         self.assertEqual(model.call_count, 2)
-        send.assert_not_called()
+        publish.assert_not_called()
 
     @patch("baluard_ai.services.post_json")
     def test_ollama_contract_and_invalid_output(self, post):
@@ -189,10 +182,22 @@ class AI(unittest.TestCase):
         with self.assertRaises(ServiceError):
             infer(self.cfg, self.event, b"jpeg")
 
-    def test_message_clearly_advisory(self):
-        text = message(self.cfg, self.event, RESULT)
-        self.assertIn("No concloent", text)
-        self.assertIn("no modifica l'alerta original", text)
+    def test_publisher_confirm_and_mandatory(self):
+        import sys
+        from types import SimpleNamespace
+        conn = Mock()
+        fake_pika = SimpleNamespace(BasicProperties=Mock(return_value="props"))
+        envelope = {"routing_key": OUTPUT_KEY, "event_id": "test-output", "payload": {}}
+        with patch.dict(sys.modules, {"pika": fake_pika}), patch("baluard_ai.transport.connect", return_value=conn):
+            send_event(self.cfg, envelope)
+        ch = conn.channel.return_value
+        ch.exchange_declare.assert_called_once_with(exchange="baluard.events", passive=True)
+        ch.confirm_delivery.assert_called_once()
+        kwargs = ch.basic_publish.call_args.kwargs
+        self.assertTrue(kwargs["mandatory"])
+        self.assertEqual(kwargs["routing_key"], OUTPUT_KEY)
+        self.assertEqual(json.loads(kwargs["body"]), envelope)
+        fake_pika.BasicProperties.assert_called_once_with(content_type="application/json", delivery_mode=2, message_id="test-output")
 
     def test_compose_uses_read_only_subpath(self):
         c = yaml.safe_load((Path(__file__).parent.parent / "compose.yaml").read_text())
@@ -202,6 +207,7 @@ class AI(unittest.TestCase):
         self.assertTrue(snap["read_only"])
         self.assertTrue(c["volumes"]["snapshots"]["external"])
         self.assertNotIn("ports", s)
+        self.assertNotIn("TELEGRAM_BOT_TOKEN", s["environment"])
         self.assertNotIn("ports", c["services"]["ollama"])
 
 

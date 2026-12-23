@@ -3,7 +3,6 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
-from zoneinfo import ZoneInfo
 import yaml
 from .events import KINDS, SAFE_CAMERA, SAFE_ID
 
@@ -19,15 +18,12 @@ class Config:
     ollama_url: str
     threads: int
     timeout: int
-    timezone: str
-    dry_run: bool
+    publish_enabled: bool
     journal: Path
     queue: str
     hosts: tuple
     mq_user: str
     mq_password: str
-    telegram_token: str
-    telegram_chat: str
 
 
 def integer(data, key, low, high):
@@ -40,12 +36,12 @@ def integer(data, key, low, high):
 def load(path):
     with open(path, encoding="utf-8") as file:
         data = yaml.safe_load(file)
-    required = {"events", "snapshots", "ollama", "telegram", "runtime"}
+    required = {"events", "snapshots", "ollama", "publishing", "runtime"}
     if not isinstance(data, dict) or set(data) != required:
         raise ValueError("Invalid configuration sections")
-    e, s, o, t, r = (data[key] for key in ("events", "snapshots", "ollama", "telegram", "runtime"))
+    e, s, o, t, r = (data[key] for key in ("events", "snapshots", "ollama", "publishing", "runtime"))
     expected = ((e, {"kinds", "cameras", "max_age_seconds"}), (s, {"root", "wait_seconds"}),
-                (o, {"url", "model", "threads", "timeout_seconds"}), (t, {"dry_run", "timezone"}),
+                (o, {"url", "model", "threads", "timeout_seconds"}), (t, {"enabled"}),
                 (r, {"journal", "queue"}))
     if any(not isinstance(v, dict) or set(v) != keys for v, keys in expected):
         raise ValueError("Unexpected configuration fields")
@@ -57,9 +53,8 @@ def load(path):
         not isinstance(c, str) or not SAFE_CAMERA.fullmatch(c) for c in e["cameras"]
     ):
         raise ValueError("Invalid camera allowlist")
-    if type(t["dry_run"]) is not bool:
-        raise ValueError("dry_run must be boolean")
-    ZoneInfo(t["timezone"])
+    if type(t["enabled"]) is not bool:
+        raise ValueError("publishing.enabled must be boolean")
     if not isinstance(r["queue"], str) or not r["queue"].startswith("baluard.ai.") or not SAFE_ID.fullmatch(r["queue"].replace(".", "_")):
         raise ValueError("Use a dedicated baluard.ai.* queue")
     url = urlsplit(o["url"])
@@ -74,13 +69,10 @@ def load(path):
     if not hosts:
         raise ValueError("Missing broker hosts")
     mq_user, mq_password = os.getenv("RABBITMQ_USER", ""), os.getenv("RABBITMQ_PASSWORD", "")
-    bot, chat = os.getenv("TELEGRAM_BOT_TOKEN", ""), os.getenv("TELEGRAM_CHAT_ID", "")
     if not mq_user or not mq_password:
         raise ValueError("Missing RabbitMQ credentials")
-    if not t["dry_run"] and (not bot or not chat):
-        raise ValueError("Missing Telegram credentials")
     return Config(frozenset(e["kinds"]), frozenset(e["cameras"]), Path(s["root"]),
                   integer(s, "wait_seconds", 0, 60), integer(e, "max_age_seconds", 30, 1800),
                   o["model"], o["url"].rstrip("/"), integer(o, "threads", 1, 16),
-                  integer(o, "timeout_seconds", 10, 300), t["timezone"], t["dry_run"],
-                  Path(r["journal"]), r["queue"], hosts, mq_user, mq_password, bot, chat)
+                  integer(o, "timeout_seconds", 10, 300), t["enabled"],
+                  Path(r["journal"]), r["queue"], hosts, mq_user, mq_password)

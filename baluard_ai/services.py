@@ -1,10 +1,8 @@
-"""Bounded HTTP clients; no camera control, cloud AI, or action tools."""
+"""Bounded HTTP client; no camera control, cloud AI, or action tools."""
 import base64
 import json
 import urllib.request
 from urllib.error import HTTPError, URLError
-from zoneinfo import ZoneInfo
-from .events import parse_time
 
 
 class ServiceError(RuntimeError):
@@ -20,7 +18,7 @@ def post_json(url, payload, timeout):
     request = urllib.request.Request(url, data=json.dumps(payload).encode(),
                                     headers={"Content-Type": "application/json"}, method="POST")
     try:
-        # Keep credentials and JPEGs off implicit proxy and redirect routes.
+        # Keep JPEGs off implicit proxy and redirect routes.
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
         with opener.open(request, timeout=timeout) as response:
             data = response.read(1024 * 1024 + 1)
@@ -31,7 +29,7 @@ def post_json(url, payload, timeout):
             raise ServiceError("invalid_response")
         return value
     except HTTPError as exc:
-        # Never retain the exception URL (it may contain a bot secret).
+        # Never retain the exception URL.
         raise ServiceError(f"http_{exc.code}") from None
     except (URLError, OSError, ValueError, RecursionError):
         raise ServiceError("transport_or_json") from None
@@ -88,24 +86,3 @@ def infer(cfg, event, jpeg):
         raise ServiceError("invalid_model_output") from None
 
 
-def message(cfg, event, result):
-    stamp = parse_time(event.observed_at).astimezone(ZoneInfo(cfg.timezone)).strftime("%d/%m/%Y %H:%M:%S %Z")
-    label = {"person": "Persona", "intrusion_person": "Persona (zona/linia)", "vehicle": "Vehicle"}[event.kind]
-    visible = {"yes": "Sí", "no": "No visible en aquesta captura", "uncertain": "No concloent"}[result["subject_visible"]]
-    return (f"🤖 BALUARD IA · INTERPRETACIÓ\n\n"
-            f"Dispositiu: {event.camera}\nDetecció original: {label}\nData: {stamp}\n"
-            f"Objecte visible: {visible}\n\nObservació: {result['description']}\n"
-            f"Limitacions: {result['limitations']}\n\n"
-            f"Model: {cfg.model}\nReferència: {event.event_id}\n"
-            "Anàlisi orientativa d'una captura; no modifica l'alerta original.")
-
-
-def send_telegram(cfg, text):
-    # Plain text: no model-controlled markup, link previews, URLs or destination.
-    response = post_json("https://api.telegram.org/bot" + cfg.telegram_token + "/sendMessage",
-                         {"chat_id": cfg.telegram_chat, "text": text,
-                          "link_preview_options": {"is_disabled": True}}, 15)
-    mid = response.get("result", {}).get("message_id") if isinstance(response.get("result"), dict) else None
-    if response.get("ok") is not True or type(mid) is not int:
-        raise ServiceError("telegram_unconfirmed")
-    return mid

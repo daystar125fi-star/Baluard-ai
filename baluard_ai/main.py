@@ -3,7 +3,6 @@ from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import logging
 import os
-import random
 import signal
 import threading
 import time
@@ -12,6 +11,7 @@ from .config import load
 from .events import EXCHANGE, ROUTING_KEY, InvalidEvent, parse_event
 from .services import ServiceError, model_ready
 from .worker import Journal, process
+from .transport import connect
 
 LOG = logging.getLogger("baluard.ai")
 STOP = threading.Event()
@@ -53,20 +53,6 @@ class Health(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)
-
-
-def connect(cfg):
-    import pika
-    credentials = pika.PlainCredentials(cfg.mq_user, cfg.mq_password)
-    hosts = list(cfg.hosts)
-    random.shuffle(hosts)
-    params = []
-    for value in hosts:
-        host, sep, port = value.partition(":")
-        params.append(pika.ConnectionParameters(host=host, port=int(port) if sep else 5672,
-                      credentials=credentials, heartbeat=20, blocked_connection_timeout=15,
-                      socket_timeout=5, stack_timeout=10, connection_attempts=1))
-    return pika.BlockingConnection(params)
 
 
 def bind(channel, queue):

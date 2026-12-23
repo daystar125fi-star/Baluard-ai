@@ -40,8 +40,6 @@ services:
       RABBITMQ_HOSTS: ${RABBITMQ_HOSTS:-rabbitmq-1,rabbitmq-2,rabbitmq-3}
       RABBITMQ_USER: ${RABBITMQ_USER:?Set RabbitMQ user}
       RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?Set RabbitMQ password}
-      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
-      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
     volumes:
       - ./ai.yaml:/configuration/ai.yaml:ro
       - type: volume
