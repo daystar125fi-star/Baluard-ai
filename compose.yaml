@@ -1,0 +1,75 @@
+name: baluard-ai
+services:
+  ollama:
+    image: ${OLLAMA_IMAGE:-ollama/ollama:latest}
+    container_name: baluard-pro-ollama
+    restart: unless-stopped
+    environment:
+      OLLAMA_NUM_PARALLEL: "1"
+      OLLAMA_MAX_LOADED_MODELS: "1"
+      OLLAMA_CONTEXT_LENGTH: "4096"
+      OLLAMA_NO_CLOUD: "1"
+    volumes:
+      - models:/root/.ollama
+    cpus: 6
+    mem_limit: 8g
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 20s
+      timeout: 10s
+      retries: 5
+    logging: &logs
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+  baluard-ai:
+    build: .
+    container_name: baluard-pro-ai
+    restart: unless-stopped
+    init: true
+    # Existing JPEGs are 0600, owned by the listener's UID (root by default).
+    user: "${SNAPSHOT_UID_GID:-0:0}"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    cpus: 1
+    mem_limit: 512m
+    environment:
+      BALUARD_AI_CONFIG: /configuration/ai.yaml
+      RABBITMQ_HOSTS: ${RABBITMQ_HOSTS:-rabbitmq-1,rabbitmq-2,rabbitmq-3}
+      RABBITMQ_USER: ${RABBITMQ_USER:?Set RabbitMQ user}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?Set RabbitMQ password}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
+    volumes:
+      - ./ai.yaml:/configuration/ai.yaml:ro
+      - type: volume
+        source: snapshots
+        target: /snapshots
+        read_only: true
+        volume:
+          subpath: event-snapshots
+          nocopy: true
+      - ai_state:/data-ai
+    networks: [default, baluard_data]
+    depends_on:
+      ollama:
+        condition: service_healthy
+    stop_grace_period: 5m
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9105/healthz',timeout=3)"]
+      interval: 20s
+      timeout: 5s
+      retries: 4
+    logging: *logs
+networks:
+  baluard_data:
+    external: true
+    name: ${BALUARD_DATA_NETWORK:-baluard-pro_data}
+volumes:
+  snapshots:
+    external: true
+    name: ${BALUARD_STATE_VOLUME:-baluard-pro-state}
+  models: {}
+  ai_state: {}

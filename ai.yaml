@@ -1,0 +1,18 @@
+events:
+  kinds: [person, intrusion_person, vehicle]
+  cameras: [] # Empty = all cameras whose events already reach the exchange.
+  max_age_seconds: 300
+snapshots:
+  root: /snapshots
+  wait_seconds: 20
+ollama:
+  url: http://ollama:11434
+  model: gemma3:4b
+  threads: 6
+  timeout_seconds: 120
+telegram:
+  dry_run: true # Set false after validating the first inferences.
+  timezone: Europe/Madrid
+runtime:
+  journal: /data-ai/jobs.sqlite
+  queue: baluard.ai.reolink.v1
