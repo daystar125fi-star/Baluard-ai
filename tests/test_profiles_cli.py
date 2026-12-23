@@ -11,9 +11,9 @@ import os
 from PIL import Image
 
 from baluard_ai.config import load
-from baluard_ai.events import normalize_image
+from baluard_ai.events import normalize_image, image_color_mode
 from baluard_ai.profiles import load_profile, ProfileError
-from baluard_ai.services import infer, inference_slot, ServiceError
+from baluard_ai.services import infer, inference_slot, ServiceError, COLOR_NOTE
 from baluard_ai.cli import manual
 
 RESULT = {"subject_visible": "yes", "description": "Persona visible.", "limitations": "Cap limitació rellevant."}
@@ -42,6 +42,9 @@ class ProfilesAndManual(TestCase):
         self.assertIn("mans",a.task)
         self.assertIn("roba",a.task)
         self.assertIn("objecte no identificable",a.task)
+        self.assertIn("barba",a.task)
+        self.assertIn("cabell",a.task)
+        self.assertIn("blanc i negre",a.task)
         (self.root/"camera-context.yaml").write_text(
             "defaults: {max_side: 896}\ncameras:\n  CAM-1:\n    environment: Exterior\n    focus: [postura]\n")
         b = load_profile("person", "CAM-1")
@@ -77,6 +80,33 @@ class ProfilesAndManual(TestCase):
             self.assertEqual(image.size,(896,504))
         with self.assertRaises(ValueError):
             normalize_image(b"not an image")
+
+    def gray(self, watermark=False):
+        pic = Image.new("RGB", (192,108), (130,130,130))
+        if watermark:
+            pic.paste((255,0,0), (0,0,10,5))
+        out = BytesIO()
+        pic.save(out, "JPEG")
+        return out.getvalue()
+
+    def test_detects_monochrome_and_ignores_small_overlay(self):
+        self.assertEqual(image_color_mode(self.gray()), "monochrome_or_low_saturation")
+        self.assertEqual(image_color_mode(self.gray(True)), "monochrome_or_low_saturation")
+        self.assertEqual(image_color_mode(normalize_image(self.png())), "color_present")
+        self.assertEqual(image_color_mode(b"not an image"), "unknown")
+
+    @patch("baluard_ai.services.post_json", return_value={"message":{"content":json.dumps(RESULT)}})
+    def test_grayscale_forces_uncertainty_note(self, post):
+        event = SimpleNamespace(kind="person",camera=None)
+        result = infer(self.cfg,event,self.gray())
+        self.assertIn(COLOR_NOTE,result["limitations"])
+        self.assertLessEqual(len(result["limitations"]),200)
+        request = post.call_args.args[1]
+        self.assertIn("no especifiquis colors reals", request["messages"][1]["content"].lower())
+        post.return_value = {"message":{"content":json.dumps({**RESULT, "limitations":"x"*200})}}
+        long = infer(self.cfg,event,self.gray())
+        self.assertTrue(long["limitations"].endswith(COLOR_NOTE))
+        self.assertLessEqual(len(long["limitations"]),200)
 
     @patch("baluard_ai.cli.infer", return_value=RESULT)
     def test_manual_returns_profile_without_event(self, model):

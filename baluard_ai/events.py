@@ -107,6 +107,26 @@ def normalize_image(data, max_side=1280, formats=("JPEG", "PNG", "WEBP")):
         raise ValueError("Cannot decode image") from exc
 
 
+def image_color_mode(data):
+    """Conservative pixel-chroma heuristic; not a detection of IR or night mode."""
+    try:
+        with Image.open(BytesIO(data)) as original:
+            sample = original.convert("RGB")
+            sample.thumbnail((128, 128))
+            pixels = sample.get_flattened_data() if hasattr(sample, 'get_flattened_data') else sample.getdata()
+            count = sample.width * sample.height
+            if not count:
+                return "unknown"
+            colored = sum(max(rgb) - min(rgb) >= 18 for rgb in pixels)
+            # Ignore a small colored timestamp/overlay and near-gray JPEG noise.
+            # A naturally desaturated color scene also correctly warrants caution.
+            if colored / count < .05:
+                return "monochrome_or_low_saturation"
+            return "color_present"
+    except (OSError, ValueError, Image.DecompressionBombError):
+        return "unknown"
+
+
 def read_snapshot(root, event, wait_seconds, max_side=1280):
     """Wait for the exact event still. Never substitute a later live frame."""
     root = Path(root).resolve()

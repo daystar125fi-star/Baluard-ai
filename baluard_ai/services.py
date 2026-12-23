@@ -6,6 +6,7 @@ from contextlib import contextmanager
 import fcntl
 import time
 from .profiles import load_profile
+from .events import image_color_mode
 from urllib.error import HTTPError, URLError
 
 
@@ -75,15 +76,24 @@ def model_ready(cfg):
         raise ServiceError("vision_model_required")
 
 
-def infer(cfg, event, jpeg, profile=None, manual=False):
+MONO = 'monochrome_or_low_saturation'
+COLOR_NOTE = 'Imatge monocroma o de saturació molt baixa; els colors reals no es poden verificar.'
+
+def infer(cfg, event, jpeg, profile=None, manual=False, color_mode=None):
     profile = profile or load_profile(event.kind, event.camera)
+    mode = color_mode or image_color_mode(jpeg)
+    image_hint = {
+        MONO: 'Anàlisi de píxels: imatge monocroma o de saturació molt baixa. No especifiquis colors reals; només tons aparents clars/foscos.',
+        'color_present': 'Anàlisi de píxels: hi ha informació de color; si la llum o la qualitat no són fiables, no donis colors per certs.',
+        'unknown': 'El mode cromàtic no s’ha pogut determinar automàticament; comprova la imatge i declara qualsevol limitació.',
+    }.get(mode, 'Mode cromàtic desconegut.')
     request = {
         "model": cfg.model, "stream": False, "format": SCHEMA, "keep_alive": "2m",
         "options": {"temperature": 0, "num_ctx": 4096, "num_predict": profile.num_predict,
                     "num_thread": cfg.threads},
         "messages": [
             {"role": "system", "content": profile.system},
-            {"role": "user", "content": profile.request(getattr(event, "observed_at", None)),
+            {"role": "user", "content": profile.request(getattr(event, "observed_at", None)) + "\n" + image_hint,
              "images": [base64.b64encode(jpeg).decode("ascii")]},
         ],
     }
@@ -100,6 +110,13 @@ def infer(cfg, event, jpeg, profile=None, manual=False):
             if not isinstance(result[key], str) or not result[key].strip():
                 raise ValueError
             result[key] = " ".join(result[key].split())[:limit]
+        if mode == MONO:
+            # Keep the deterministic limitation even if the generative model omits it.
+            if COLOR_NOTE not in result["limitations"]:
+                prefix = result["limitations"][:max(0, 198-len(COLOR_NOTE))].rstrip(" .,;:")
+                if prefix.casefold() in ("cap limitació rellevant", "cap limitació", "sense limitacions", "no hi ha limitacions rellevants"):
+                    prefix = ""
+                result["limitations"] = (prefix + ". " if prefix else "") + COLOR_NOTE
         return result
     except (KeyError, TypeError, ValueError, RecursionError):
         raise ServiceError("invalid_model_output") from None

@@ -7,7 +7,7 @@ import sqlite3
 import time
 from uuid import uuid4
 
-from .events import read_snapshot
+from .events import read_snapshot, image_color_mode
 from .profiles import load_profile, ProfileError
 from .services import ServiceError, infer
 from .transport import OUTPUT_KEY, publish
@@ -59,7 +59,7 @@ def eligible(cfg, event):
     return event.active and event.kind in cfg.kinds and (not cfg.cameras or event.camera in cfg.cameras)
 
 
-def interpretation(cfg, event, result, inference_ms, profile=None):
+def interpretation(cfg, event, result, inference_ms, profile=None, color_mode=None):
     now = datetime.now(timezone.utc).isoformat()
     return {
         "schema_version": 1,
@@ -73,6 +73,7 @@ def interpretation(cfg, event, result, inference_ms, profile=None):
             "parent_event_id": event.event_id, "parent_delivery_id": event.delivery_id,
             "model": cfg.model, "inference_ms": inference_ms,
             "analysis": result,
+            **({"image_color_mode": color_mode} if color_mode is not None else {}),
             **({"profile_revision": profile.revision, "max_side": profile.max_side,
                 "num_predict": profile.num_predict} if profile is not None else {}),
         },
@@ -104,10 +105,11 @@ def process(cfg, journal, event):
         if event.age > cfg.max_age:
             journal.put(event.event_id, "stale")
             return "stale"
+        color_mode = image_color_mode(jpeg)
         started = time.monotonic()
         for attempt in range(2):
             try:
-                result = infer(cfg, event, jpeg, profile=profile)
+                result = infer(cfg, event, jpeg, profile=profile, color_mode=color_mode)
                 break
             except ServiceError as exc:
                 LOG.warning("inference failed: %s (%s)", event.event_id, exc)
@@ -116,7 +118,7 @@ def process(cfg, journal, event):
                 else:
                     journal.put(event.event_id, "inference_failed")
                     return "inference_failed"
-        output = interpretation(cfg, event, result, round((time.monotonic()-started)*1000), profile)
+        output = interpretation(cfg, event, result, round((time.monotonic()-started)*1000), profile, color_mode)
     if output is None:
         # Legacy local result from 0.1; do not invent inference timing.
         output = interpretation(cfg, event, result, None)

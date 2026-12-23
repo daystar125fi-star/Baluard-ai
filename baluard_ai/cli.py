@@ -9,7 +9,7 @@ import sys
 import time
 
 from .config import load
-from .events import MAX_JPEG_BYTES, normalize_image
+from .events import MAX_JPEG_BYTES, normalize_image, image_color_mode
 from .profiles import KINDS_WITH_GENERAL, load_profile, ProfileError
 from .services import ServiceError, infer
 
@@ -17,16 +17,17 @@ from .services import ServiceError, infer
 def manual(cfg, data, kind="general", camera=None):
     profile = load_profile(kind, camera)
     jpeg = normalize_image(data, max_side=profile.max_side)
+    color_mode = image_color_mode(jpeg)
     event = SimpleNamespace(kind=kind, camera=camera, observed_at=None)
     started = time.monotonic()
-    analysis = infer(cfg, event, jpeg, profile=profile, manual=True)
+    analysis = infer(cfg, event, jpeg, profile=profile, manual=True, color_mode=color_mode)
     return {
         "mode": "manual", "kind": kind, "camera": camera, "model": cfg.model,
         "analyzed_at": datetime.now(timezone.utc).isoformat(),
         "image_sha256": sha256(data).hexdigest(),
         "profile_revision": profile.revision, "max_side": profile.max_side,
         "num_predict": profile.num_predict, "inference_ms": round((time.monotonic()-started)*1000),
-        "analysis": analysis,
+        "image_color_mode": color_mode, "analysis": analysis,
     }
 
 

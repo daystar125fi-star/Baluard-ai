@@ -1,2 +1,2 @@
 """Independent, advisory-only camera event analysis."""
-__version__ = "0.3.0"
+__version__ = "0.3.1"

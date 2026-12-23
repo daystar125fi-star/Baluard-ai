@@ -1,4 +1,4 @@
-# Baluard AI · 0.3.0
+# Baluard AI · 0.3.1
 
 Servicio independiente de inferencia visual de eventos de cámaras. Ejecuta
 Gemma 3 mediante Ollama local y CPU, sin GPU ni API de IA externa.
@@ -47,8 +47,12 @@ las políticas de Core ni los actuadores. No cambia ni bloquea el flujo original
 
 Las tareas por defecto están en `baluard_ai/prompts/`. Las reglas comunes de
 seguridad permanecen versionadas en `system.txt`. Los prompts de persona e
-intrusión priorizan ropa, colores, postura, calzado, accesorios y objetos
-visibles en las manos. Una imagen insuficiente debe producir una limitación
+intrusión priorizan ropa, colores, postura, calzado, accesorios, objetos
+visibles en las manos, pelo, barba y bigote cuando son discernibles. Se detecta
+por píxeles la presencia de cromaticidad o la baja saturación; si la imagen es
+monocroma o muy desaturada, se ordena usar tonos aparentes y se añade una
+limitación explícita. No se infiere que es de noche o IR solo por ese resultado.
+El campo opcional `image_color_mode` permite evaluar esta heurística. Una imagen insuficiente debe producir una limitación
 explícita, nunca una identificación inventada. No infiere movimiento ni intención.
 
 El directorio privado `profiles/` está montado en solo lectura en el contenedor
