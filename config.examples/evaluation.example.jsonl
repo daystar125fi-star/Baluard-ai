@@ -1,0 +1,3 @@
+{"id":"person-day","image":"person-day.jpg","kind":"person","camera":"CAM-EXAMPLE","expected_subject_visible":"yes"}
+{"id":"empty-night","image":"empty-night.jpg","kind":"person","camera":"CAM-EXAMPLE","expected_subject_visible":"no"}
+{"id":"obscured","image":"obscured.jpg","kind":"person","camera":"CAM-EXAMPLE","expected_subject_visible":"uncertain"}

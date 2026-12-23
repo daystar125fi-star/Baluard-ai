@@ -1,0 +1,1 @@
+Determina si és visible un vehicle. Si és clar, descriu el tipus general, el color i la posició a la imatge; no intentis llegir matrícules ni identificar ocupants. No dedueixis si està circulant o estacionat a partir d'una única fotografia.

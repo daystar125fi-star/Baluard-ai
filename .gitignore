@@ -8,3 +8,8 @@ __pycache__/
 *.jpeg
 *.log
 .venv/
+
+/profiles/
+/evaluation/
+*.png
+*.webp

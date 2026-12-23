@@ -1,4 +1,4 @@
-# Baluard AI · 0.2.0
+# Baluard AI · 0.3.0
 
 Servicio independiente de inferencia visual de eventos de cámaras. Ejecuta
 Gemma 3 mediante Ollama local y CPU, sin GPU ni API de IA externa.
@@ -42,6 +42,72 @@ las políticas de Core ni los actuadores. No cambia ni bloquea el flujo original
   y sin repetir inferencia al reentregarse la entrada. Reintento acotado por la
   caducidad; los eventos viejos no se publican. Storage y Core deduplican por ID.
   Un fallo de inferencia admite un único reintento acotado.
+
+## Prompts y contexto por cámara (0.3)
+
+Las tareas por defecto están en `baluard_ai/prompts/`. Las reglas comunes de
+seguridad permanecen versionadas en `system.txt`. Los prompts de persona e
+intrusión priorizan ropa, colores, postura, calzado, accesorios y objetos
+visibles en las manos. Una imagen insuficiente debe producir una limitación
+explícita, nunca una identificación inventada. No infiere movimiento ni intención.
+
+El directorio privado `profiles/` está montado en solo lectura en el contenedor
+y se ignora en Git. **No se cambia tu `ai.yaml` habitual.** Se lee un nuevo
+perfil por inferencia: no hace falta reiniciar para cambiar un prompt o contexto.
+Para empezar, desde este repositorio:
+
+```bash
+mkdir -p profiles/prompts
+cp -n config.examples/camera-context.example.yaml profiles/camera-context.yaml
+cp -n baluard_ai/prompts/person.txt profiles/prompts/person.txt
+cp -n baluard_ai/prompts/intrusion_person.txt profiles/prompts/intrusion_person.txt
+```
+
+Editar `profiles/camera-context.yaml` y sustituir la cámara ficticia por una
+real o eliminar esa entrada. Las opciones de cámara sobreescriben los valores
+por defecto. `environment`, `description` y `focus` son metadatos: no se
+confunden con lo observado. `max_side` y `num_predict` permiten experimentar
+con latencia y calidad. Un perfil inválido produce `outcome=invalid_profile`;
+no publica una interpretación. Editar y guardar de forma atómica.
+
+Los prompts personalizables son `general.txt`, `person.txt`,
+`intrusion_person.txt` y `vehicle.txt`. Basta con copiar la tarea que se
+desea adaptar a `profiles/prompts/`. El evento conserva el mismo esquema
+de análisis v1, con metadatos adicionales `profile_revision`, `max_side` y
+`num_predict`. No se transmite el contenido privado del contexto.
+
+## Inferencia manual e imágenes de evaluación
+
+Desde Admin, el nuevo script recibe solo una ruta absoluta del host:
+
+```bash
+sh administracion/admin_linux/ai_infer.sh /ruta/absoluta/imagen.jpg
+```
+
+JPEG, PNG o WebP estático, hasta 12 MiB. La imagen se lee por stdin en el
+contenedor de AI, se normaliza en memoria y se devuelve JSON estructurado con
+descripción, limitaciones, modelo, revisión del perfil, hash y latencia.
+Utiliza el prompt general, sin inventar una cámara. No se guarda ni publica
+el resultado manual, ni se contacta con RabbitMQ o Telegram. Si hay una
+inferencia activa, termina con código 75 (ocupado); volver a intentarlo después.
+Si se inicia una manual antes de que llegue una automática, esta última puede
+esperar; el flujo original de alarmas sigue siendo independiente.
+
+Para evaluar imágenes reales ya etiquetadas, copiar
+`config.examples/evaluation.example.jsonl` a un directorio privado externo,
+introducir las imágenes y etiquetas correctas, y usar el script de Admin
+`ai_eval.sh /ruta/absoluta/manifest.jsonl`. El evaluador usa el mismo motor y
+perfiles por cámara/entorno, conserva un SQLite privado al lado del manifiesto
+con las evaluaciones y calcula concordancia de etiquetas, tasa no concluyente,
+precisión/recall de la etiqueta visible con verdad binaria y latencia.
+No es un entrenamiento; las etiquetas no se usan como instrucciones al modelo.
+La evaluación puede tardar minutos; detener si hay carga o eventos relevantes.
+No subir imágenes, manifiestos privados ni bases de datos a Git.
+
+**Futuro:** añadir un detector de objetos específico y generar JPEG anotados
+con recuadros reales, sin modificar imágenes originales. Gemma por sí solo
+no debe inventar coordenadas ni decidir acciones críticas. Esta versión
+no dibuja bounding boxes ni activa sirenas.
 
 ## Dos controles independientes
 

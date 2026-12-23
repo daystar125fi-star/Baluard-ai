@@ -37,11 +37,13 @@ services:
     mem_limit: 512m
     environment:
       BALUARD_AI_CONFIG: /configuration/ai.yaml
+      BALUARD_AI_PROFILE_DIR: /profiles
       RABBITMQ_HOSTS: ${RABBITMQ_HOSTS:-rabbitmq-1,rabbitmq-2,rabbitmq-3}
       RABBITMQ_USER: ${RABBITMQ_USER:?Set RabbitMQ user}
       RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?Set RabbitMQ password}
     volumes:
       - ./ai.yaml:/configuration/ai.yaml:ro
+      - ./profiles:/profiles:ro
       - type: volume
         source: snapshots
         target: /snapshots

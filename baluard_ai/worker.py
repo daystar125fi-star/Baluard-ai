@@ -8,6 +8,7 @@ import time
 from uuid import uuid4
 
 from .events import read_snapshot
+from .profiles import load_profile, ProfileError
 from .services import ServiceError, infer
 from .transport import OUTPUT_KEY, publish
 
@@ -58,7 +59,7 @@ def eligible(cfg, event):
     return event.active and event.kind in cfg.kinds and (not cfg.cameras or event.camera in cfg.cameras)
 
 
-def interpretation(cfg, event, result, inference_ms):
+def interpretation(cfg, event, result, inference_ms, profile=None):
     now = datetime.now(timezone.utc).isoformat()
     return {
         "schema_version": 1,
@@ -72,6 +73,8 @@ def interpretation(cfg, event, result, inference_ms):
             "parent_event_id": event.event_id, "parent_delivery_id": event.delivery_id,
             "model": cfg.model, "inference_ms": inference_ms,
             "analysis": result,
+            **({"profile_revision": profile.revision, "max_side": profile.max_side,
+                "num_predict": profile.num_predict} if profile is not None else {}),
         },
     }
 
@@ -88,7 +91,13 @@ def process(cfg, journal, event):
         journal.put(event.event_id, "stale", result, output)
         return "stale"
     if result is None:
-        jpeg = read_snapshot(cfg.snapshot_root, event, cfg.snapshot_wait)
+        try:
+            profile = load_profile(event.kind, event.camera)
+        except ProfileError:
+            LOG.warning("Invalid profile for event %s; no inference", event.event_id)
+            journal.put(event.event_id, "invalid_profile")
+            return "invalid_profile"
+        jpeg = read_snapshot(cfg.snapshot_root, event, cfg.snapshot_wait, max_side=profile.max_side)
         if jpeg is None:
             journal.put(event.event_id, "missing_snapshot")
             return "missing_snapshot"
@@ -98,7 +107,7 @@ def process(cfg, journal, event):
         started = time.monotonic()
         for attempt in range(2):
             try:
-                result = infer(cfg, event, jpeg)
+                result = infer(cfg, event, jpeg, profile=profile)
                 break
             except ServiceError as exc:
                 LOG.warning("inference failed: %s (%s)", event.event_id, exc)
@@ -107,7 +116,7 @@ def process(cfg, journal, event):
                 else:
                     journal.put(event.event_id, "inference_failed")
                     return "inference_failed"
-        output = interpretation(cfg, event, result, round((time.monotonic()-started)*1000))
+        output = interpretation(cfg, event, result, round((time.monotonic()-started)*1000), profile)
     if output is None:
         # Legacy local result from 0.1; do not invent inference timing.
         output = interpretation(cfg, event, result, None)

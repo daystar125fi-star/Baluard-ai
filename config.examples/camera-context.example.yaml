@@ -1,0 +1,12 @@
+# Copy to profiles/camera-context.yaml (private, ignored by Git).
+# Values are illustrative. Do not copy fictional context to a real camera.
+defaults:
+  max_side: 1280          # 320..1920; benchmark 896 vs 1280
+  num_predict: 320        # 96..512; shorter answers can reduce latency
+cameras:
+  CAM-EXAMPLE:
+    environment: Exterior
+    description: "Zona exterior, a l'esquerra hi ha una porta."
+    focus:
+      - "Subjecte visible i posició dins la imatge"
+      - "Qualitat de la imatge"

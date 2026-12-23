@@ -88,6 +88,25 @@ def parse_event(body, key):
     return Detection(delivery_id, event_id, camera, stamp, kind, source, bool(active))
 
 
+def normalize_image(data, max_side=1280, formats=("JPEG", "PNG", "WEBP")):
+    """Decode bounded still image, resize, strip EXIF and other metadata."""
+    if not 4 <= len(data) <= MAX_JPEG_BYTES:
+        raise ValueError("Invalid image size")
+    try:
+        with Image.open(BytesIO(data)) as original:
+            if original.format not in formats or original.width * original.height > 24_000_000:
+                raise ValueError("Unsupported image format or dimensions")
+            if getattr(original, "n_frames", 1) != 1:
+                raise ValueError("Only still images are supported")
+            image = ImageOps.exif_transpose(original).convert("RGB")
+            image.thumbnail((max_side, max_side))
+            out = BytesIO()
+            image.save(out, format="JPEG", quality=85)
+            return out.getvalue()
+    except (OSError, Image.DecompressionBombError) as exc:
+        raise ValueError("Cannot decode image") from exc
+
+
 def read_snapshot(root, event, wait_seconds, max_side=1280):
     """Wait for the exact event still. Never substitute a later live frame."""
     root = Path(root).resolve()
@@ -101,16 +120,9 @@ def read_snapshot(root, event, wait_seconds, max_side=1280):
             if path.is_file() and 4 <= path.stat().st_size <= MAX_JPEG_BYTES:
                 with path.open("rb") as f:
                     data = f.read(MAX_JPEG_BYTES + 1)
-                if len(data) <= MAX_JPEG_BYTES and data.startswith(b"\xff\xd8") and data.endswith(b"\xff\xd9"):
-                    with Image.open(BytesIO(data)) as original:
-                        if original.format != "JPEG" or original.width * original.height > 24_000_000:
-                            return None
-                        image = ImageOps.exif_transpose(original).convert("RGB")
-                        image.thumbnail((max_side, max_side))
-                        out = BytesIO()
-                        image.save(out, format="JPEG", quality=85)
-                        return out.getvalue()
-        except (OSError, ValueError, Image.DecompressionBombError):
+                if data.startswith(b"\xff\xd8") and data.endswith(b"\xff\xd9"):
+                    return normalize_image(data, max_side, formats=("JPEG",))
+        except (OSError, ValueError):
             pass
         remaining = deadline - time.monotonic()
         if remaining <= 0:
