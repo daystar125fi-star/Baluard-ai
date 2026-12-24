@@ -55,6 +55,16 @@ class ProfilesAndManual(TestCase):
         self.assertIn("2026-01-02",b.request("2026-01-02T03:04:05+00:00"))
         self.assertNotIn("Exterior",load_profile("person","CAM-2").request())
 
+    def test_location_first_for_all_default_tasks(self):
+        for kind in ("general", "person", "intrusion_person", "vehicle"):
+            task = load_profile(kind, "CAM-1").task
+            with self.subTest(kind=kind):
+                self.assertIn("comença description", task)
+                self.assertIn("element fix del context", task)
+                self.assertIn("relació espacial és clara", task)
+                self.assertIn("no es pot confirmar el punt de referència", task)
+                self.assertIn("Els exemples no són fets de la foto", task)
+
     def test_prompt_override_keeps_system_rules(self):
         d = self.root/"prompts"
         d.mkdir()

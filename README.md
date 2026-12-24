@@ -1,4 +1,4 @@
-# Baluard AI · 0.3.1
+# Baluard AI · 0.3.2
 
 Servicio independiente de inferencia visual de eventos de cámaras. Ejecuta
 Gemma 3 mediante Ollama local y CPU, sin GPU ni API de IA externa.
@@ -44,6 +44,22 @@ las políticas de Core ni los actuadores. No cambia ni bloquea el flujo original
   Un fallo de inferencia admite un único reintento acotado.
 
 ## Prompts y contexto por cámara (0.3)
+
+Desde 0.3.2, las tareas empiezan describiendo la ubicación visible de la
+persona o vehículo respecto a una referencia fija del contexto de cámara,
+antes de describir su aspecto. Si no se distingue el lugar, el modelo
+debe expresar la limitación; el contexto no demuestra la presencia ni
+la ubicación del sujeto. Se conservan el esquema de respuesta, los límites
+de longitud y las reglas de incertidumbre. Las respuestas siguen siendo
+orientativas y requieren validación visual.
+
+Para aplicar los prompts 0.3.2 en caliente en un contenedor 0.3.x ya
+desplegado, después del git pull copia los cuatro prompts de tarea de
+`baluard_ai/prompts/` al directorio privado `profiles/prompts/`, haciendo
+antes copia de seguridad de cualquier override personalizado. No se
+necesita reiniciar el contenedor. Si existen overrides propios, revisa
+y combina sus cambios en lugar de sobrescribirlos sin copia.
+
 
 Las tareas por defecto están en `baluard_ai/prompts/`. Las reglas comunes de
 seguridad permanecen versionadas en `system.txt`. Los prompts de persona e
