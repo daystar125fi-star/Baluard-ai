@@ -48,7 +48,7 @@ class DetectorTests(unittest.TestCase):
 
     def test_existing_yaml_defaults_to_yolox_without_changes(self):
         self.assertEqual(self.cfg.engine, "yolox")
-        self.assertEqual(self.cfg.model, "yolox_s")
+        self.assertEqual(self.cfg.model, "yolox_l")
         self.assertEqual(self.cfg.detector.confidence, .6)
         self.assertEqual(self.cfg.detector.uncertain_confidence, .25)
         self.assertEqual(self.cfg.detector.threads, 4)
@@ -118,7 +118,7 @@ class DetectorTests(unittest.TestCase):
         self.assertEqual(result["detections"][0]["class"],"person")
         event=parse_event(body(),ROUTING_KEY)
         envelope=interpretation(self.cfg,event,detect.return_value,100,detector_profile(self.cfg))
-        self.assertEqual(envelope["payload"]["model"],"yolox_s")
+        self.assertEqual(envelope["payload"]["model"],"yolox_l")
         self.assertEqual(set(envelope["payload"]["analysis"]),{"subject_visible","description","limitations"})
         self.assertEqual(envelope["payload"]["detections"],result["detections"])
 

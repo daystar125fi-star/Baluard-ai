@@ -2,7 +2,7 @@
 # Without these settings, the exact defaults below apply automatically.
 engine: yolox
 detector:
-  path: /models/yolox_s.onnx
+  path: /models/yolox_l.onnx
   confidence: 0.60
   uncertain_confidence: 0.25
   threads: 4

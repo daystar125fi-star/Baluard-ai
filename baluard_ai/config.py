@@ -10,7 +10,7 @@ from .events import KINDS, SAFE_CAMERA, SAFE_ID
 
 @dataclass(frozen=True)
 class DetectorConfig:
-    path: Path = Path("/models/yolox_s.onnx")
+    path: Path = Path("/models/yolox_l.onnx")
     confidence: float = .60
     uncertain_confidence: float = .25
     threads: int = 4
@@ -90,7 +90,7 @@ def load(path):
     d = data.get("detector", {})
     if not isinstance(d, dict) or set(d) - {"path", "confidence", "uncertain_confidence", "threads", "tiles"}:
         raise ValueError("Invalid detector configuration")
-    path = Path(d.get("path", "/models/yolox_s.onnx"))
+    path = Path(d.get("path", "/models/yolox_l.onnx"))
     if not path.is_absolute() or path.suffix != ".onnx" or not SAFE_ID.fullmatch(path.stem):
         raise ValueError("Detector requires an absolute ONNX model path")
     confidence, uncertain = d.get("confidence", .60), d.get("uncertain_confidence", .25)

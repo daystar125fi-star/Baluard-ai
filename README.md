@@ -1,7 +1,7 @@
-# Baluard AI · 0.4.0
+# Baluard AI · 0.4.1
 
 Servicio independiente de inferencia visual de eventos de cámaras. Ejecuta
-YOLOX-S mediante ONNX Runtime local y CPU por defecto, sin GPU ni API de IA externa.
+YOLOX-L mediante ONNX Runtime local y CPU por defecto, sin GPU ni API de IA externa.
 Gemma 3/Ollama se conserva como alternativa explícita, desactivada por defecto.
 
 **AI consume y produce eventos AMQP. No conoce Telegram, el estado de la alarma,
@@ -46,7 +46,7 @@ las políticas de Core ni los actuadores. No cambia ni bloquea el flujo original
   caducidad; los eventos viejos no se publican. Storage y Core deduplican por ID.
   Un fallo de inferencia admite un único reintento acotado.
 
-## Migración 0.3.x → 0.4.0 (YOLOX por defecto)
+## Migración 0.3.x / 0.4.0 → 0.4.1 (YOLOX-L por defecto)
 
 Se conservan los YAML privados: `ai.yaml` mantiene `events.kinds`,
 `events.cameras`, `snapshots`, `publishing` y `runtime`; el bloque
@@ -68,14 +68,14 @@ docker compose logs --tail=80 baluard-ai
 ```
 Si la instalación ya existía, no recrear/redimensionar volúmenes externos ni
 editar credenciales. La descarga comprueba SHA-256 del archivo oficial
-YOLOX-S de la versión 0.1.1rc0. Los pesos se guardan fuera de Git y se montan
+YOLOX-L de la versión 0.1.1rc0. Para instalar también una variante anterior, ejecutar `sh download_yolox.sh s` o `sh download_yolox.sh m` y ajustar `detector.path` explícitamente. Si el YAML ya fija la ruta a YOLOX-S, se respeta esa elección. Los pesos se guardan fuera de Git y se montan
 solo lectura. ONNX Runtime desactiva su API de telemetría y usa solo CPU.
 
 Opcional: añadir al nivel raíz de `ai.yaml` el contenido de
 `config.examples/detector.example.yaml` y reiniciar AI para aplicar cambios.
 Sin esas claves se usan los mismos valores por defecto. Los umbrales
 0.60/0.25 son conservadores e iniciales, ajustados en una muestra pequeña;
-no están calibrados como probabilidades de presencia.
+no están calibrados como probabilidades de presencia. Las detecciones de confianza intermedia no confirman presencia. Incluso una captura con una persona correctamente detectada puede contener otros recuadros erróneos; no se ha validado la identificación de intrusiones dentro de una finca. Esta versión es de supervisión y evaluación, no para activar ni vetar sirenas.
 `person` e `intrusion_person` buscan personas; `vehicle` busca bicicletas,
 coches, motocicletas, autobuses y camiones. La consulta manual `general`
 busca personas por defecto. Una puntuación entre ambos umbrales es
@@ -213,7 +213,7 @@ El diseño y la puesta en marcha de la entrada Core están en el repositorio Adm
     "analyzed_at": "2026-01-02T21:30:12+00:00",
     "parent_event_id": "example-detection",
     "parent_delivery_id": "example-delivery",
-    "model": "yolox_s",
+    "model": "yolox_l",
     "inference_ms": 1500,
     "analysis": {
       "subject_visible": "uncertain",
