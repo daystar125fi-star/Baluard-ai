@@ -1,0 +1,9 @@
+# Optional root-level settings to merge into the existing ai.yaml.
+# Without these settings, the exact defaults below apply automatically.
+engine: yolox
+detector:
+  path: /models/yolox_s.onnx
+  confidence: 0.60
+  uncertain_confidence: 0.25
+  threads: 4
+  tiles: true # full image + four overlapping crops for distant subjects

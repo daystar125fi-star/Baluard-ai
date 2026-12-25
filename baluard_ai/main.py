@@ -83,7 +83,7 @@ def run(cfg, journal):
                 ch.basic_qos(prefetch_count=1)
                 with LOCK:
                     CONNECTED = True
-                LOG.info("Listening on dedicated AI queue")
+                LOG.info("Listening on dedicated AI queue: engine=%s model=%s", cfg.engine, cfg.model)
                 delivery = None
 
                 def receive(channel, method, properties, body):

@@ -28,7 +28,7 @@ class ProfilesAndManual(TestCase):
                                      "RABBITMQ_USER": "test", "RABBITMQ_PASSWORD": "fake"})
         env.start()
         self.addCleanup(env.stop)
-        self.cfg = replace(load(Path(__file__).parent.parent/"ai.yaml"), journal=self.root/"journal.sqlite")
+        self.cfg = replace(load(Path(__file__).parent.parent/"ai.yaml"), journal=self.root/"journal.sqlite", engine="ollama", model="gemma3:4b")
 
     def png(self):
         out = BytesIO()

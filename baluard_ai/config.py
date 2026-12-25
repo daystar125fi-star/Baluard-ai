@@ -1,10 +1,20 @@
 """Validated, local-only defaults; credentials are environment variables."""
 import os
+import math
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
 import yaml
 from .events import KINDS, SAFE_CAMERA, SAFE_ID
+
+
+@dataclass(frozen=True)
+class DetectorConfig:
+    path: Path = Path("/models/yolox_s.onnx")
+    confidence: float = .60
+    uncertain_confidence: float = .25
+    threads: int = 4
+    tiles: bool = True
 
 
 @dataclass(frozen=True)
@@ -24,6 +34,8 @@ class Config:
     hosts: tuple
     mq_user: str
     mq_password: str
+    engine: str = "yolox"
+    detector: DetectorConfig = DetectorConfig()
 
 
 def integer(data, key, low, high):
@@ -36,10 +48,11 @@ def integer(data, key, low, high):
 def load(path):
     with open(path, encoding="utf-8") as file:
         data = yaml.safe_load(file)
-    required = {"events", "snapshots", "ollama", "publishing", "runtime"}
-    if not isinstance(data, dict) or set(data) != required:
+    required = {"events", "snapshots", "publishing", "runtime"}
+    if not isinstance(data, dict) or not required <= set(data) or set(data) - required - {"engine", "detector", "ollama"}:
         raise ValueError("Invalid configuration sections")
-    e, s, o, t, r = (data[key] for key in ("events", "snapshots", "ollama", "publishing", "runtime"))
+    e, s, t, r = (data[key] for key in ("events", "snapshots", "publishing", "runtime"))
+    o = data.get("ollama", {"url":"http://ollama:11434", "model":"gemma3:4b", "threads":6, "timeout_seconds":120})
     expected = ((e, {"kinds", "cameras", "max_age_seconds"}), (s, {"root", "wait_seconds"}),
                 (o, {"url", "model", "threads", "timeout_seconds"}), (t, {"enabled"}),
                 (r, {"journal", "queue"}))
@@ -71,8 +84,27 @@ def load(path):
     mq_user, mq_password = os.getenv("RABBITMQ_USER", ""), os.getenv("RABBITMQ_PASSWORD", "")
     if not mq_user or not mq_password:
         raise ValueError("Missing RabbitMQ credentials")
+    engine = data.get("engine", "yolox")
+    if engine not in ("yolox", "ollama"):
+        raise ValueError("Invalid inference engine")
+    d = data.get("detector", {})
+    if not isinstance(d, dict) or set(d) - {"path", "confidence", "uncertain_confidence", "threads", "tiles"}:
+        raise ValueError("Invalid detector configuration")
+    path = Path(d.get("path", "/models/yolox_s.onnx"))
+    if not path.is_absolute() or path.suffix != ".onnx" or not SAFE_ID.fullmatch(path.stem):
+        raise ValueError("Detector requires an absolute ONNX model path")
+    confidence, uncertain = d.get("confidence", .60), d.get("uncertain_confidence", .25)
+    if (type(confidence) not in (int, float) or type(uncertain) not in (int, float)
+            or not math.isfinite(confidence) or not math.isfinite(uncertain)
+            or not 0 < uncertain < confidence <= 1):
+        raise ValueError("Invalid detector confidence thresholds")
+    detector = DetectorConfig(path, confidence, uncertain,
+                              integer({"threads": d.get("threads", 4)}, "threads", 1, 16),
+                              d.get("tiles", True))
+    if type(detector.tiles) is not bool:
+        raise ValueError("detector.tiles must be a boolean")
     return Config(frozenset(e["kinds"]), frozenset(e["cameras"]), Path(s["root"]),
                   integer(s, "wait_seconds", 0, 60), integer(e, "max_age_seconds", 30, 1800),
-                  o["model"], o["url"].rstrip("/"), integer(o, "threads", 1, 16),
+                  path.stem if engine == "yolox" else o["model"], o["url"].rstrip("/"), integer(o, "threads", 1, 16),
                   integer(o, "timeout_seconds", 10, 300), t["enabled"],
-                  Path(r["journal"]), r["queue"], hosts, mq_user, mq_password)
+                  Path(r["journal"]), r["queue"], hosts, mq_user, mq_password, engine, detector)

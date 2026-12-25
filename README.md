@@ -1,7 +1,8 @@
-# Baluard AI · 0.3.2
+# Baluard AI · 0.4.0
 
 Servicio independiente de inferencia visual de eventos de cámaras. Ejecuta
-Gemma 3 mediante Ollama local y CPU, sin GPU ni API de IA externa.
+YOLOX-S mediante ONNX Runtime local y CPU por defecto, sin GPU ni API de IA externa.
+Gemma 3/Ollama se conserva como alternativa explícita, desactivada por defecto.
 
 **AI consume y produce eventos AMQP. No conoce Telegram, el estado de la alarma,
 las políticas de Core ni los actuadores. No cambia ni bloquea el flujo original.**
@@ -20,8 +21,10 @@ las políticas de Core ni los actuadores. No cambia ni bloquea el flujo original
   20 segundos por la captura **de ese mismo evento**. Jamás se obtiene otro fotograma
   ni se llama a las cámaras. Si falta, está corrupta o es demasiado antigua se omite.
 - El paso de visión produce JSON validado: objeto visible (sí/no/no concluyente),
-  descripción y limitaciones. Se reduce el JPEG a un máximo de 1280 px de lado,
-  se elimina metadatos y se conserva la referencia al evento original.
+  descripción determinista y limitaciones. YOLOX conserva hasta 4096 px de lado,
+  analiza la escena completa y cuatro recortes solapados; devuelve recuadros
+  normalizados y puntuaciones. Se eliminan metadatos y se conserva la referencia
+  al evento original. Ollama mantiene el tratamiento anterior.
 - Publica un evento propio v1 en `security.ai.camera.interpretation`, con su
   propio UUIDv4, referencia al evento de origen, imagen interpretada como texto,
   fecha, modelo y prioridad semántica `high`. Sin imagen en MQ, sin instrucciones
@@ -43,7 +46,52 @@ las políticas de Core ni los actuadores. No cambia ni bloquea el flujo original
   caducidad; los eventos viejos no se publican. Storage y Core deduplican por ID.
   Un fallo de inferencia admite un único reintento acotado.
 
-## Prompts y contexto por cámara (0.3)
+## Migración 0.3.x → 0.4.0 (YOLOX por defecto)
+
+Se conservan los YAML privados: `ai.yaml` mantiene `events.kinds`,
+`events.cameras`, `snapshots`, `publishing` y `runtime`; el bloque
+`ollama` se conserva como configuración del motor alternativo y no se usa
+en ejecución YOLOX. No hace falta modificar `services.yaml` de Core.
+`profiles/camera-context.yaml` y los prompts se conservan, pero solo se
+usan cuando el motor elegido es Ollama. No se escanean otros ficheros.
+
+Desde el directorio AI existente (conservar .env y ai.yaml):
+```bash
+git pull --ff-only
+sh download_yolox.sh
+docker compose build baluard-ai
+docker compose stop baluard-ai
+docker compose --profile gemma stop ollama
+docker compose up -d --no-deps baluard-ai
+docker compose ps
+docker compose logs --tail=80 baluard-ai
+```
+Si la instalación ya existía, no recrear/redimensionar volúmenes externos ni
+editar credenciales. La descarga comprueba SHA-256 del archivo oficial
+YOLOX-S de la versión 0.1.1rc0. Los pesos se guardan fuera de Git y se montan
+solo lectura. ONNX Runtime desactiva su API de telemetría y usa solo CPU.
+
+Opcional: añadir al nivel raíz de `ai.yaml` el contenido de
+`config.examples/detector.example.yaml` y reiniciar AI para aplicar cambios.
+Sin esas claves se usan los mismos valores por defecto. Los umbrales
+0.60/0.25 son conservadores e iniciales, ajustados en una muestra pequeña;
+no están calibrados como probabilidades de presencia.
+`person` e `intrusion_person` buscan personas; `vehicle` busca bicicletas,
+coches, motocicletas, autobuses y camiones. La consulta manual `general`
+busca personas por defecto. Una puntuación entre ambos umbrales es
+`uncertain`; por debajo no se ha detectado el sujeto, lo que **no demuestra
+su ausencia**. `detections` contiene clase, puntuación, confirmación y
+bbox [x1,y1,x2,y2] normalizado a la imagen. Los recuadros pueden contener
+duplicados residuales por el solapamiento. No hay aún clasificación por
+zonas ni dibujo sobre las imágenes; no se usa para la sirena.
+
+Para volver a Gemma sin descargar sus pesos de nuevo: añadir
+`engine: ollama` en la raíz de la configuración, conservar el bloque
+`ollama` existente, ejecutar `docker compose --profile gemma up -d ollama`
+y `docker compose up -d --no-deps --force-recreate baluard-ai`.
+El volumen de modelos Ollama no se elimina.
+
+## Prompts y contexto por cámara (solo motor Ollama)
 
 Desde 0.3.2, las tareas empiezan describiendo la ubicación visible de la
 persona o vehículo respecto a una referencia fija del contexto de cámara,
@@ -107,7 +155,7 @@ sh administracion/admin_linux/ai_infer.sh /ruta/absoluta/imagen.jpg
 JPEG, PNG o WebP estático, hasta 12 MiB. La imagen se lee por stdin en el
 contenedor de AI, se normaliza en memoria y se devuelve JSON estructurado con
 descripción, limitaciones, modelo, revisión del perfil, hash y latencia.
-Utiliza el prompt general, sin inventar una cámara. No se guarda ni publica
+En YOLOX, usa el objetivo persona por defecto; en Ollama, utiliza el prompt general. No se guarda ni publica
 el resultado manual, ni se contacta con RabbitMQ o Telegram. Si hay una
 inferencia activa, termina con código 75 (ocupado); volver a intentarlo después.
 Si se inicia una manual antes de que llegue una automática, esta última puede
@@ -124,10 +172,9 @@ No es un entrenamiento; las etiquetas no se usan como instrucciones al modelo.
 La evaluación puede tardar minutos; detener si hay carga o eventos relevantes.
 No subir imágenes, manifiestos privados ni bases de datos a Git.
 
-**Futuro:** añadir un detector de objetos específico y generar JPEG anotados
-con recuadros reales, sin modificar imágenes originales. Gemma por sí solo
-no debe inventar coordenadas ni decidir acciones críticas. Esta versión
-no dibuja bounding boxes ni activa sirenas.
+**Futuro:** generar JPEG anotados con los recuadros reales devueltos por YOLOX
+y calibrar zonas de propiedad sin modificar las imágenes originales. Esta versión
+no dibuja recuadros sobre los JPEG ni activa sirenas.
 
 ## Dos controles independientes
 
@@ -166,12 +213,12 @@ El diseño y la puesta en marcha de la entrada Core están en el repositorio Adm
     "analyzed_at": "2026-01-02T21:30:12+00:00",
     "parent_event_id": "example-detection",
     "parent_delivery_id": "example-delivery",
-    "model": "gemma3:4b",
-    "inference_ms": 12000,
+    "model": "yolox_s",
+    "inference_ms": 1500,
     "analysis": {
       "subject_visible": "uncertain",
-      "description": "Silueta poc clara.",
-      "limitations": "Imatge fosca."
+      "description": "Possible detecció de persones, amb confiança insuficient.",
+      "limitations": "Una sola captura i detecció probabilística; no confirma identitat, intenció ni si és dins la finca."
     }
   }
 }
@@ -199,19 +246,15 @@ chmod 600 .env
 docker network inspect baluard-pro_data --format '{{.Name}}'
 docker volume inspect baluard-pro-state --format '{{.Name}}'
 docker compose config --quiet
-docker compose up -d ollama
-docker compose exec ollama ollama pull gemma3:4b
-docker compose exec ollama ollama list
+sh download_yolox.sh
 docker compose up -d --build baluard-ai
 docker compose ps
 docker compose logs -f --tail=100 baluard-ai
 ```
 
-La imagen Ollama usa un tag configurable; fijar un tag/digest compatible antes de
-un despliegue permanente. No se expone el puerto de Ollama ni el de métricas al host.
-El límite de Ollama es 6 CPU y 8 GiB; el consumidor tiene 1 CPU y 512 MiB;
-una sola inferencia en paralelo. Se puede reducir `threads` en `ai.yaml` y ajustar
-`cpus` si hay impacto en Core. El tiempo real depende del hardware; es necesario
+No se expone el puerto de Ollama opcional ni el de métricas al host.
+El límite de AI es 4 CPU y 2 GiB; una sola inferencia en paralelo.
+Se puede reducir `detector.threads` en `ai.yaml` y ajustar `cpus` si hay impacto en Core. El tiempo real depende del hardware; es necesario
 medirlo. Si se amplía el timeout, revisar también `stop_grace_period`.
 
 **Capturas:** AI monta solo el subdirectorio `event-snapshots` del volumen existente
@@ -246,11 +289,12 @@ Ver los últimos resultados en el journal privado local, solo para el administra
 docker compose exec -T baluard-ai python -c "import sqlite3; c=sqlite3.connect('/data-ai/jobs.sqlite'); print(*c.execute('SELECT event_id,state,output_event FROM jobs ORDER BY updated DESC LIMIT 5').fetchall(),sep=chr(10))"
 docker compose ps
 docker compose logs --tail=100 baluard-ai
-docker stats --no-stream baluard-pro-ai baluard-pro-ollama
+docker stats --no-stream baluard-pro-ai
 # Métricas locales (sin modificar Prometheus):
 docker compose exec baluard-ai python -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:9105/metrics').read().decode())"
 # Suspender exclusivamente el servicio AI y Ollama:
-docker compose stop baluard-ai ollama
+docker compose stop baluard-ai
+# Si también se había arrancado la alternativa: docker compose --profile gemma stop ollama
 ```
 
 Para cambiar `publishing.enabled`, editar `ai.yaml` y reiniciar solo AI.

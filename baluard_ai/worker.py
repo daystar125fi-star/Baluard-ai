@@ -8,8 +8,8 @@ import time
 from uuid import uuid4
 
 from .events import read_snapshot, image_color_mode
-from .profiles import load_profile, ProfileError
-from .services import ServiceError, infer
+from .profiles import ProfileError
+from .services import ServiceError, infer, profile_for
 from .transport import OUTPUT_KEY, publish
 
 LOG = logging.getLogger("baluard.ai")
@@ -72,7 +72,8 @@ def interpretation(cfg, event, result, inference_ms, profile=None, color_mode=No
             "priority": "high", "observed_at": event.observed_at, "analyzed_at": now,
             "parent_event_id": event.event_id, "parent_delivery_id": event.delivery_id,
             "model": cfg.model, "inference_ms": inference_ms,
-            "analysis": result,
+            "analysis": {k: result[k] for k in ("subject_visible", "description", "limitations")},
+            **({"engine": "yolox", "detections": result["detections"]} if "detections" in result else {}),
             **({"image_color_mode": color_mode} if color_mode is not None else {}),
             **({"profile_revision": profile.revision, "max_side": profile.max_side,
                 "num_predict": profile.num_predict} if profile is not None else {}),
@@ -93,7 +94,7 @@ def process(cfg, journal, event):
         return "stale"
     if result is None:
         try:
-            profile = load_profile(event.kind, event.camera)
+            profile = profile_for(cfg, event.kind, event.camera)
         except ProfileError:
             LOG.warning("Invalid profile for event %s; no inference", event.event_id)
             journal.put(event.event_id, "invalid_profile")

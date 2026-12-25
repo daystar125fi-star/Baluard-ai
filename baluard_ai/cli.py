@@ -9,13 +9,15 @@ import sys
 import time
 
 from .config import load
-from .events import MAX_JPEG_BYTES, normalize_image, image_color_mode
-from .profiles import KINDS_WITH_GENERAL, load_profile, ProfileError
-from .services import ServiceError, infer
+from .events import MAX_JPEG_BYTES, normalize_image, image_color_mode, SAFE_CAMERA
+from .profiles import KINDS_WITH_GENERAL
+from .services import ServiceError, infer, profile_for
 
 
 def manual(cfg, data, kind="general", camera=None):
-    profile = load_profile(kind, camera)
+    if camera is not None and not SAFE_CAMERA.fullmatch(camera):
+        raise ValueError("Invalid camera")
+    profile = profile_for(cfg, kind, camera)
     jpeg = normalize_image(data, max_side=profile.max_side)
     color_mode = image_color_mode(jpeg)
     event = SimpleNamespace(kind=kind, camera=camera, observed_at=None)
@@ -27,7 +29,9 @@ def manual(cfg, data, kind="general", camera=None):
         "image_sha256": sha256(data).hexdigest(),
         "profile_revision": profile.revision, "max_side": profile.max_side,
         "num_predict": profile.num_predict, "inference_ms": round((time.monotonic()-started)*1000),
-        "image_color_mode": color_mode, "analysis": analysis,
+        "image_color_mode": color_mode,
+        "analysis": {k: analysis[k] for k in ("subject_visible", "description", "limitations")},
+        **({"engine": "yolox", "detections": analysis["detections"]} if "detections" in analysis else {}),
     }
 
 

@@ -47,7 +47,7 @@ class AI(unittest.TestCase):
         self.root = Path(self.temp.name)
         with patch.dict(os.environ, {"RABBITMQ_USER": "test", "RABBITMQ_PASSWORD": "fake"}):
             self.cfg = load(Path(__file__).parent.parent / "ai.yaml")
-        self.cfg = replace(self.cfg, snapshot_root=self.root, snapshot_wait=0, journal=self.root/"journal.db", publish_enabled=True)
+        self.cfg = replace(self.cfg, engine="ollama", model="gemma3:4b", snapshot_root=self.root, snapshot_wait=0, journal=self.root/"journal.db", publish_enabled=True)
         self.journal = Journal(self.cfg.journal)
         self.event = parse_event(body(), ROUTING_KEY)
 

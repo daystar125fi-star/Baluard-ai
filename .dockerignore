@@ -12,3 +12,6 @@ profiles
 evaluation
 *.png
 *.webp
+
+/models/
+*.onnx

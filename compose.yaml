@@ -1,6 +1,7 @@
 name: baluard-ai
 services:
   ollama:
+    profiles: ["gemma"] # optional, stopped in normal YOLOX mode
     image: ${OLLAMA_IMAGE:-ollama/ollama:latest}
     container_name: baluard-pro-ollama
     restart: unless-stopped
@@ -33,8 +34,8 @@ services:
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
-    cpus: 1
-    mem_limit: 512m
+    cpus: 4
+    mem_limit: 2g
     environment:
       BALUARD_AI_CONFIG: /configuration/ai.yaml
       BALUARD_AI_PROFILE_DIR: /profiles
@@ -44,6 +45,7 @@ services:
     volumes:
       - ./ai.yaml:/configuration/ai.yaml:ro
       - ./profiles:/profiles:ro
+      - ./models:/models:ro
       - type: volume
         source: snapshots
         target: /snapshots
@@ -53,9 +55,6 @@ services:
           nocopy: true
       - ai_state:/data-ai
     networks: [default, baluard_data]
-    depends_on:
-      ollama:
-        condition: service_healthy
     stop_grace_period: 5m
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9105/healthz',timeout=3)"]

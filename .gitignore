@@ -13,3 +13,6 @@ __pycache__/
 /evaluation/
 *.png
 *.webp
+
+/models/
+*.onnx

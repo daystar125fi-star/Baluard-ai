@@ -71,6 +71,13 @@ def inference_slot(path, wait_seconds):
 
 
 def model_ready(cfg):
+    if cfg.engine == "yolox":
+        try:
+            from .detector import ready
+            ready(cfg)
+        except Exception as exc:
+            raise ServiceError("detector_unavailable_" + type(exc).__name__) from None
+        return
     value = post_json(cfg.ollama_url + "/api/show", {"model": cfg.model}, 10)
     if "vision" not in value.get("capabilities", []):
         raise ServiceError("vision_model_required")
@@ -79,7 +86,21 @@ def model_ready(cfg):
 MONO = 'monochrome_or_low_saturation'
 COLOR_NOTE = 'Imatge monocroma o de saturació molt baixa; els colors reals no es poden verificar.'
 
+def profile_for(cfg, kind, camera):
+    if cfg.engine == "yolox":
+        from .detector import detector_profile
+        return detector_profile(cfg)
+    return load_profile(kind, camera)
+
+
 def infer(cfg, event, jpeg, profile=None, manual=False, color_mode=None):
+    if cfg.engine == "yolox":
+        from .detector import detect
+        with inference_slot(cfg.journal.parent / ".inference.lock", 0 if manual else cfg.timeout):
+            try:
+                return detect(cfg, jpeg, event.kind)
+            except Exception as exc:
+                raise ServiceError("detector_failed_" + type(exc).__name__) from None
     profile = profile or load_profile(event.kind, event.camera)
     mode = color_mode or image_color_mode(jpeg)
     image_hint = {
