@@ -127,7 +127,13 @@ def image_color_mode(data):
         return "unknown"
 
 
-def read_snapshot(root, event, wait_seconds, max_side=1280):
+@dataclass(frozen=True)
+class Capture:
+    original: bytes
+    prepared: bytes
+
+
+def read_capture(root, event, wait_seconds, max_side=1280):
     """Wait for the exact event still. Never substitute a later live frame."""
     root = Path(root).resolve()
     directory = root / event.camera
@@ -141,10 +147,15 @@ def read_snapshot(root, event, wait_seconds, max_side=1280):
                 with path.open("rb") as f:
                     data = f.read(MAX_JPEG_BYTES + 1)
                 if data.startswith(b"\xff\xd8") and data.endswith(b"\xff\xd9"):
-                    return normalize_image(data, max_side, formats=("JPEG",))
+                    return Capture(data, normalize_image(data, max_side, formats=("JPEG",)))
         except (OSError, ValueError):
             pass
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             return None
         time.sleep(min(.5, remaining))
+
+def read_snapshot(root, event, wait_seconds, max_side=1280):
+    """Compatibility helper returning the normalized inference input only."""
+    capture = read_capture(root, event, wait_seconds, max_side)
+    return capture.prepared if capture else None

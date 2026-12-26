@@ -18,6 +18,13 @@ class DetectorConfig:
 
 
 @dataclass(frozen=True)
+class HistoryConfig:
+    enabled: bool = True
+    annotated: bool = True
+    min_free_mib: int = 10240
+
+
+@dataclass(frozen=True)
 class Config:
     kinds: frozenset
     cameras: frozenset
@@ -36,6 +43,7 @@ class Config:
     mq_password: str
     engine: str = "yolox"
     detector: DetectorConfig = DetectorConfig()
+    history: HistoryConfig = HistoryConfig()
 
 
 def integer(data, key, low, high):
@@ -49,7 +57,7 @@ def load(path):
     with open(path, encoding="utf-8") as file:
         data = yaml.safe_load(file)
     required = {"events", "snapshots", "publishing", "runtime"}
-    if not isinstance(data, dict) or not required <= set(data) or set(data) - required - {"engine", "detector", "ollama"}:
+    if not isinstance(data, dict) or not required <= set(data) or set(data) - required - {"engine", "detector", "ollama", "history"}:
         raise ValueError("Invalid configuration sections")
     e, s, t, r = (data[key] for key in ("events", "snapshots", "publishing", "runtime"))
     o = data.get("ollama", {"url":"http://ollama:11434", "model":"gemma3:4b", "threads":6, "timeout_seconds":120})
@@ -103,8 +111,16 @@ def load(path):
                               d.get("tiles", True))
     if type(detector.tiles) is not bool:
         raise ValueError("detector.tiles must be a boolean")
+    h = data.get("history", {})
+    if not isinstance(h, dict) or set(h) - {"enabled", "annotated", "min_free_mib"}:
+        raise ValueError("Invalid history configuration")
+    if any(type(h.get(key, True)) is not bool for key in ("enabled", "annotated")):
+        raise ValueError("history flags must be booleans")
+    history = HistoryConfig(h.get("enabled", True), h.get("annotated", True),
+                            integer({"min_free_mib": h.get("min_free_mib", 10240)},
+                                    "min_free_mib", 512, 1048576))
     return Config(frozenset(e["kinds"]), frozenset(e["cameras"]), Path(s["root"]),
                   integer(s, "wait_seconds", 0, 60), integer(e, "max_age_seconds", 30, 1800),
                   path.stem if engine == "yolox" else o["model"], o["url"].rstrip("/"), integer(o, "threads", 1, 16),
                   integer(o, "timeout_seconds", 10, 300), t["enabled"],
-                  Path(r["journal"]), r["queue"], hosts, mq_user, mq_password, engine, detector)
+                  Path(r["journal"]), r["queue"], hosts, mq_user, mq_password, engine, detector, history)

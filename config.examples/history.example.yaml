@@ -1,0 +1,6 @@
+# Optional root-level settings; active by default during development.
+# Stores originals and results in ai-history beside the existing journal.
+history:
+  enabled: true
+  annotated: true
+  min_free_mib: 10240 # suspend new archiving below this free-space reserve; never purge automatically

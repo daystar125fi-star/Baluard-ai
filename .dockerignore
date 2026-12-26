@@ -15,3 +15,7 @@ evaluation
 
 /models/
 *.onnx
+
+/ai-history/
+
+/legacy-history/

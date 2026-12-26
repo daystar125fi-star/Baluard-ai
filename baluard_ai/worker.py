@@ -7,7 +7,8 @@ import sqlite3
 import time
 from uuid import uuid4
 
-from .events import read_snapshot, image_color_mode
+from .events import read_capture, image_color_mode
+from .history import archive
 from .profiles import ProfileError
 from .services import ServiceError, infer, profile_for
 from .transport import OUTPUT_KEY, publish
@@ -99,13 +100,14 @@ def process(cfg, journal, event):
             LOG.warning("Invalid profile for event %s; no inference", event.event_id)
             journal.put(event.event_id, "invalid_profile")
             return "invalid_profile"
-        jpeg = read_snapshot(cfg.snapshot_root, event, cfg.snapshot_wait, max_side=profile.max_side)
-        if jpeg is None:
+        capture = read_capture(cfg.snapshot_root, event, cfg.snapshot_wait, max_side=profile.max_side)
+        if capture is None:
             journal.put(event.event_id, "missing_snapshot")
             return "missing_snapshot"
         if event.age > cfg.max_age:
             journal.put(event.event_id, "stale")
             return "stale"
+        jpeg = capture.prepared
         color_mode = image_color_mode(jpeg)
         started = time.monotonic()
         for attempt in range(2):
@@ -117,9 +119,11 @@ def process(cfg, journal, event):
                 if attempt == 0 and event.age < cfg.max_age:
                     time.sleep(2)
                 else:
+                    archive(cfg, event, capture, profile, color_mode, failure="inference_failed")
                     journal.put(event.event_id, "inference_failed")
                     return "inference_failed"
         output = interpretation(cfg, event, result, round((time.monotonic()-started)*1000), profile, color_mode)
+        archive(cfg, event, capture, profile, color_mode, output=output)
     if output is None:
         # Legacy local result from 0.1; do not invent inference timing.
         output = interpretation(cfg, event, result, None)

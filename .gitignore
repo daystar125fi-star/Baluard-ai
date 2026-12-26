@@ -16,3 +16,7 @@ __pycache__/
 
 /models/
 *.onnx
+
+/ai-history/
+
+/legacy-history/

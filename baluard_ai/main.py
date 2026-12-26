@@ -11,6 +11,7 @@ from .config import load
 from .events import EXCHANGE, ROUTING_KEY, InvalidEvent, parse_event
 from .services import ServiceError, model_ready
 from .worker import Journal, process
+from .history import metrics as history_metrics
 from .transport import connect
 
 LOG = logging.getLogger("baluard.ai")
@@ -44,6 +45,7 @@ class Health(BaseHTTPRequestHandler):
                     f"baluard_ai_busy {int(BUSY)}",
                     "# TYPE baluard_ai_outcomes_total counter",
                     *[f'baluard_ai_outcomes_total{{outcome="{k}"}} {v}' for k, v in sorted(COUNTERS.items())],
+                    *history_metrics(),
                 ]
                 data = ("\n".join(lines) + "\n").encode()
             else:

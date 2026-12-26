@@ -1,4 +1,4 @@
-# Baluard AI · 0.4.1
+# Baluard AI · 0.4.2
 
 Servicio independiente de inferencia visual de eventos de cámaras. Ejecuta
 YOLOX-L mediante ONNX Runtime local y CPU por defecto, sin GPU ni API de IA externa.
@@ -46,7 +46,7 @@ las políticas de Core ni los actuadores. No cambia ni bloquea el flujo original
   caducidad; los eventos viejos no se publican. Storage y Core deduplican por ID.
   Un fallo de inferencia admite un único reintento acotado.
 
-## Migración 0.3.x / 0.4.0 → 0.4.1 (YOLOX-L por defecto)
+## Migración 0.3.x / 0.4.x → 0.4.2 (YOLOX-L y archivo de desarrollo)
 
 Se conservan los YAML privados: `ai.yaml` mantiene `events.kinds`,
 `events.cameras`, `snapshots`, `publishing` y `runtime`; el bloque
@@ -58,6 +58,9 @@ usan cuando el motor elegido es Ollama. No se escanean otros ficheros.
 Desde el directorio AI existente (conservar .env y ai.yaml):
 ```bash
 git pull --ff-only
+# Antes de sustituir el contenedor Gemma existente:
+sh preserve_legacy_history.sh
+# Si la copia indica un error, revisar antes de continuar.
 sh download_yolox.sh
 docker compose build baluard-ai
 docker compose stop baluard-ai
@@ -172,9 +175,86 @@ No es un entrenamiento; las etiquetas no se usan como instrucciones al modelo.
 La evaluación puede tardar minutos; detener si hay carga o eventos relevantes.
 No subir imágenes, manifiestos privados ni bases de datos a Git.
 
-**Futuro:** generar JPEG anotados con los recuadros reales devueltos por YOLOX
-y calibrar zonas de propiedad sin modificar las imágenes originales. Esta versión
-no dibuja recuadros sobre los JPEG ni activa sirenas.
+**Futuro:** calibrar zonas de propiedad y validar el detector en imágenes
+etiquetadas de forma independiente. Esta versión no activa ni veta sirenas.
+
+## Histórico de desarrollo (activado por defecto desde 0.4.2)
+
+Cada captura disponible que se procesa automáticamente, con cualquiera de los
+dos motores, se conserva en un archivo privado junto al journal, normalmente
+en `/data-ai/ai-history` (volumen ya existente `ai_state`):
+
+```text
+ai-history/
+  CAM-EXAMPLE/
+    2026-01-01/
+      source-event-id-analysis-id/
+        original.jpg
+        result.json
+        annotated.jpg
+```
+
+- `original.jpg` conserva los bytes exactos del JPEG de Reolink, sin modificar
+  el fichero original ni su volumen de solo lectura.
+- `result.json` incluye hash de la imagen, hash del fotograma preparado,
+  dispositivo, fecha UTC, IDs de evento, motor, modelo, revisión, configuración
+  del detector, resultado completo, coordenadas y latencia. Un fallo de
+  inferencia conserva el JPEG y el estado de fallo, no una etiqueta negativa.
+- `annotated.jpg` es un JPEG separado sobre el fotograma preparado con los
+  recuadros reales de YOLOX (verde confirmado, naranja no concluyente).
+  También se guardan las escenas sin detecciones; Ollama no genera recuadros.
+- El archivo es append-only: no hay purga automática ni se sobrescriben
+  inferencias previas. La retención de siete días de SQLite no se aplica al
+  dataset. Las reentregas confirmadas no vuelven a inferir ni archivar.
+- No se puede archivar un evento cuya captura no exista, ni recuperar eventos
+  descartados previamente por la cola, ni reconstruir JPEG antiguos eliminados.
+  La salida del modelo no es una etiqueta humana.
+- Ante falta de espacio (reserva inicial de 10 GiB) o error de escritura, se
+  conserva todo el histórico ya grabado y el circuito normal de eventos sigue
+  funcionando. Se registra `history=low_disk` / `history=archive_failed` y la
+  métrica `baluard_ai_history_total{outcome="..."}`. No es una garantía contra
+  fallos de disco; realizar copias periódicas al almacenamiento privado de backup.
+  Una parada abrupta puede dejar directorios ocultos `.partial-*`, que deben
+  excluirse de los datasets y revisarse antes de limpiarlos.
+
+Config opcional en el nivel raíz del ai.yaml privado (no hace falta añadirla
+para conservar los casos):
+
+```yaml
+history:
+  enabled: true
+  annotated: true
+  min_free_mib: 10240
+```
+
+Antes de actualizar un contenedor existente, `sh preserve_legacy_history.sh`
+crea una copia SQLite consistente mediante su API de backup y copia las
+capturas JPEG todavía disponibles en `/data-ai/legacy-history/<fecha-id>`.
+No ejecuta el modelo, ni accede a MQ o Telegram; registra el número de fotos
+copiadas y omitidas. Ejecutar una vez antes de la migración y comprobar el
+resumen. Si ya no existe el contenedor anterior o un fichero fue purgado, no
+se puede recuperar con este script. Los JPEG y el SQLite se conservan por
+separado; no se inventan asociaciones entre fotografías y predicciones.
+La reserva de espacio también se aplica a esta copia.
+
+No cambiar el nombre del proyecto o del volumen AI al actualizar, ni ejecutar
+`docker compose down -v`. El archivo se guarda en el volumen existente, no
+dentro de la imagen Docker ni en GitHub. Si ya hay exportaciones históricas
+de Gemma (ZIP), conservarlas aparte; no se modifican. Las inferencias manuales
+siguen sin persistir de oficio: usar `ai_infer_old_events.sh --export ...`
+para guardar una revisión manual con sus imágenes y JSON.
+
+Localizar el almacenamiento real desde el host:
+
+```bash
+docker inspect baluard-pro-ai --format '{{range .Mounts}}{{if eq .Destination "/data-ai"}}{{println .Source}}{{end}}{{end}}'
+docker exec baluard-pro-ai du -sh /data-ai/ai-history
+docker exec baluard-pro-ai df -h /data-ai
+docker logs --tail 100 baluard-pro-ai 2>&1 | grep 'history='
+```
+
+Al llegar a producción se puede desactivar la captura de muestras o diseñar
+una política de retención/selección; este cambio no elimina datos existentes.
 
 ## Dos controles independientes
 
